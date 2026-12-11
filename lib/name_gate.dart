@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'api.dart';
 import 'home_screen.dart';
 import 'strings.dart';
 
@@ -25,7 +24,10 @@ class _NameGateState extends State<NameGate> {
 
   Future<void> _tryAuto() async {
     final p = await SharedPreferences.getInstance();
-    final name = (p.getString('username') ?? '').trim();
+    final name = (p.getString('display_name') ??
+            p.getString('username') ??
+            '')
+        .trim();
     if (name.isEmpty) return;
     _ctrl.text = name;
     await _enter(name, silent: true);
@@ -34,30 +36,38 @@ class _NameGateState extends State<NameGate> {
   Future<void> _enter(String name, {bool silent = false}) async {
     name = name.trim();
     if (name.isEmpty) {
-      setState(() => _error = S.t('fill_all'));
+      if (mounted) setState(() => _error = S.t('fill_all'));
       return;
     }
-    if (!silent) setState(() { _loading = true; _error = null; });
-    final err = await XtreamAPI.instance.login('https://wecima.bar', name, '');
-    if (!mounted) return;
-    if (err != null) {
+    if (!silent && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+
+    // تسجيل دخول محلي: لا نربط فتح التطبيق بتوفر خادم المحتوى.
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString('display_name', name);
+      await p.setString('username', name);
+      await p.setString('server', 'https://wecima.bar');
+      await p.setString('password', '');
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = S.t(err == 'conn_fail' ? 'conn_fail' : err);
+        _error = 'تعذر حفظ الاسم على الجهاز. حاول مجدداً.';
       });
-      if (silent) {
-        // اسم محفوظ لكن الشبكة فشلت — نعرض الشاشة
-        setState(() {});
-      }
       return;
     }
-    final p = await SharedPreferences.getInstance();
-    await p.setString('display_name', name);
+
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         pageBuilder: (_, __, ___) => const HomeScreen(),
-        transitionsBuilder: (_, a, __, c) => FadeTransition(opacity: a, child: c),
+        transitionsBuilder: (_, a, __, c) =>
+            FadeTransition(opacity: a, child: c),
         transitionDuration: const Duration(milliseconds: 400),
       ),
     );
@@ -84,7 +94,7 @@ class _NameGateState extends State<NameGate> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'MOVIEFLIX',
+                    'MovieFlix',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Color(0xFFE50914),
