@@ -9,6 +9,13 @@ if not manifest.exists():
     raise SystemExit('Android scaffold missing. Run: flutter create --platforms=android .')
 
 xml = manifest.read_text(encoding='utf-8')
+# Set the launcher/app display name explicitly.
+xml = re.sub(
+    r'(<application\b[^>]*\bandroid:label=)["\'][^"\']*["\']',
+    r'\1"MovieFlix"',
+    xml,
+    count=1,
+)
 activity_match = re.search(r'<activity\b[^>]*>', xml, re.S)
 if not activity_match:
     raise SystemExit('Could not find the Flutter <activity> in AndroidManifest.xml')
