@@ -230,7 +230,6 @@ class XtreamAPI {
       return _postsFrom(data);
     }
 
-    Object? last;
     try {
       final params = <String, String>{
         'action': 'posts',
@@ -285,14 +284,13 @@ class XtreamAPI {
       lastError = null;
       return list;
     } catch (e) {
-      last = e;
       lastError = e.toString();
       // لا نبلع الخطأ بصمت: نرميه باش الواجهة تعرض إعادة المحاولة
       throw Exception('catalog_load_failed: $e');
     }
   }
 
-  List<Map<String, dynamic>> _groupSeries  List<Map<String, dynamic>> _groupSeries(List<Map<String, dynamic>> items) {
+  List<Map<String, dynamic>> _groupSeries(List<Map<String, dynamic>> items) {
     final map = <String, Map<String, dynamic>>{};
     for (final it in items) {
       final slug = '${it['series_slug'] ?? ''}'.trim();
