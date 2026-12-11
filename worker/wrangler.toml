@@ -1,0 +1,15 @@
+name = "alphaflix-rooms"
+main = "room-worker.js"
+compatibility_date = "2026-12-11"
+
+[[kv_namespaces]]
+binding = "ROOMS"
+id = "e191ff376fc2419b892ba56a357e4cce"
+
+[[durable_objects.bindings]]
+name = "ROOM_HUB"
+class_name = "RoomHub"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["RoomHub"]

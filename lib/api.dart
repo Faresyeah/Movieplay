@@ -1,0 +1,577 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/io_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'disk_cache.dart';
+
+/// عميل WeCima — يحافظ على أسماء دوال Xtream القديمة لباقي الشاشات.
+class XtreamAPI {
+  static final XtreamAPI instance = XtreamAPI._();
+  XtreamAPI._();
+
+  String server = 'https://wecima.bar';
+  String username = 'local';
+  String password = '';
+
+  final ValueNotifier<bool> offline = ValueNotifier<bool>(false);
+  final Map<String, List<dynamic>> _cache = {};
+
+  static const String _api = 'https://wecima.bar/api.php';
+  static const Map<String, String> _headers = {
+    'User-Agent': 'okhttp/4.12.0',
+    'X-App-Key': 'sv_x9k2m7p4q8n3r6t1w5y0z',
+    'X-App-Sig': '0de08ec6cd0526dcc699041ed8e6dfb3',
+    'X-App-Chk': 'cebe2159',
+    'X-Device-ID': '3b29c9ef4e872d8a',
+    'X-Device-Name': 'Samsung SM-S901B',
+  };
+
+  String? lastStreamUserAgent;
+
+  static final HttpClient _httpClient = HttpClient()
+    ..idleTimeout = const Duration(seconds: 45)
+    ..connectionTimeout = const Duration(seconds: 20);
+  static final IOClient _client = IOClient(_httpClient);
+
+  bool get isLoggedIn => username.isNotEmpty;
+
+  Future<void> restore() async {
+    final prefs = await SharedPreferences.getInstance();
+    server = prefs.getString('server') ?? 'https://wecima.bar';
+    username = prefs.getString('username') ?? 'local';
+    password = prefs.getString('password') ?? '';
+  }
+
+  Future<String?> login(String s, String u, String p) async {
+    server = 'https://wecima.bar';
+    username = u.trim().isEmpty ? 'guest' : u.trim();
+    password = '';
+    _cache.clear();
+    try {
+      await _get({'action': 'categories'});
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('server', server);
+      await prefs.setString('username', username);
+      await prefs.setString('password', '');
+      offline.value = false;
+      return null;
+    } catch (_) {
+      return 'conn_fail';
+    }
+  }
+
+  Future<void> logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('server');
+    await prefs.remove('username');
+    await prefs.remove('password');
+    username = '';
+    password = '';
+    _cache.clear();
+    await DiskCache.clear();
+  }
+
+  Future<dynamic> _get(Map<String, String> params, {bool cache = true}) async {
+    final ck = DiskCache.keyOf('wecima|$params');
+    try {
+      final uri = Uri.parse(_api).replace(queryParameters: params);
+      final res = await _client
+          .get(uri, headers: _headers)
+          .timeout(const Duration(seconds: 35));
+      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+      final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+      final data = json.decode(body);
+      if (cache && params['action'] != 'stream') {
+        DiskCache.put(ck, body);
+      }
+      offline.value = false;
+      return data;
+    } catch (e) {
+      if (cache) {
+        final body = await DiskCache.get(ck);
+        if (body != null) {
+          offline.value = true;
+          return json.decode(body);
+        }
+      }
+      rethrow;
+    }
+  }
+
+  static Map<String, dynamic> _normalizePost(Map src, {String forcedType = ''}) {
+    final meta = src['meta'] is Map
+        ? Map<String, dynamic>.from(src['meta'] as Map)
+        : <String, dynamic>{};
+    final id = '${src['realid'] ?? src['id'] ?? ''}'.trim();
+    final title =
+        '${src['title'] ?? src['name'] ?? meta['title'] ?? 'بدون عنوان'}'.trim();
+    final thumb =
+        '${src['thumbnail'] ?? src['thumb'] ?? src['image'] ?? meta['thumbnail'] ?? meta['poster'] ?? ''}'
+            .trim();
+    final seriesSlug = '${src['series_slug'] ?? meta['series_slug'] ?? ''}'.trim();
+    final seasonSlug = '${src['season_slug'] ?? meta['season_slug'] ?? ''}'.trim();
+    final year = '${src['year'] ?? meta['year'] ?? src['release-year'] ?? ''}';
+    final isSeries = forcedType == 'series' ||
+        seriesSlug.isNotEmpty ||
+        src['is_series'] == true ||
+        title.contains('مسلسل') ||
+        title.toLowerCase().contains('series');
+    final type = forcedType.isNotEmpty ? forcedType : (isSeries ? 'series' : 'vod');
+    String displayName = title;
+    if (isSeries && seriesSlug.isNotEmpty) {
+      displayName = seriesSlug.replaceAll(RegExp(r'[-_]+'), ' ').trim();
+      if (displayName.isEmpty) displayName = title;
+    }
+    return {
+      'stream_id': id,
+      'series_id': seriesSlug.isNotEmpty ? seriesSlug : id,
+      'name': displayName,
+      'title': title,
+      'cover': thumb,
+      'stream_icon': thumb,
+      'category_id': '${src['category_id'] ?? meta['category_id'] ?? ''}',
+      'year': year,
+      'rating': '${meta['imdbRating'] ?? src['rating'] ?? ''}',
+      'plot': '${src['content'] ?? meta['description'] ?? meta['plot'] ?? ''}',
+      'realid': id,
+      'series_slug': seriesSlug,
+      'season_slug': seasonSlug,
+      'is_series': isSeries,
+      '_type': type,
+      'container_extension': 'm3u8',
+      'num': id,
+    };
+  }
+
+  List<Map<String, dynamic>> _postsFrom(dynamic data) {
+    final out = <Map<String, dynamic>>[];
+    List raw = const [];
+    if (data is Map && data['posts'] is List) {
+      raw = data['posts'] as List;
+    } else if (data is List) {
+      raw = data;
+    }
+    for (final e in raw) {
+      if (e is Map) out.add(_normalizePost(Map<String, dynamic>.from(e)));
+    }
+    return out;
+  }
+
+  Future<List<dynamic>> getCategories(String type) async {
+    if (type == 'live') return <dynamic>[];
+    try {
+      final data = await _get({'action': 'categories'});
+      List cats = const [];
+      if (data is List) {
+        cats = data;
+      } else if (data is Map) {
+        for (final k in ['categories', 'data', 'items']) {
+          if (data[k] is List) {
+            cats = data[k] as List;
+            break;
+          }
+        }
+      }
+      final out = <Map<String, dynamic>>[];
+      for (final c in cats) {
+        if (c is! Map) continue;
+        final name = '${c['name'] ?? c['title'] ?? ''}'.trim();
+        final slug = '${c['slug'] ?? c['id'] ?? name}'.trim();
+        if (name.isEmpty) continue;
+        final lower = name.toLowerCase();
+        final isAnime = lower.contains('انمي') ||
+            lower.contains('أنمي') ||
+            lower.contains('anime');
+        final isSeries = lower.contains('مسلسل') || lower.contains('series');
+        final isMovie =
+            lower.contains('افلام') || lower.contains('أفلام') || lower.contains('movie');
+        if (type == 'series' && !(isSeries || isAnime)) continue;
+        if (type == 'vod' && isSeries && !isMovie && !isAnime) continue;
+        out.add({
+          'category_id': slug,
+          'category_name': name,
+          'name': name,
+          'slug': slug,
+        });
+      }
+      if (out.isEmpty) {
+        for (final c in cats) {
+          if (c is! Map) continue;
+          final name = '${c['name'] ?? c['title'] ?? ''}'.trim();
+          final slug = '${c['slug'] ?? c['id'] ?? name}'.trim();
+          if (name.isEmpty) continue;
+          out.add({
+            'category_id': slug,
+            'category_name': name,
+            'name': name,
+            'slug': slug,
+          });
+        }
+      }
+      return out;
+    } catch (_) {
+      return <dynamic>[];
+    }
+  }
+
+  Future<List<dynamic>> getStreams(String type, {String? categoryId}) async {
+    final key = '$type:${categoryId ?? 'all'}';
+    if (_cache.containsKey(key)) return _cache[key]!;
+    if (type == 'live') return <dynamic>[];
+
+    final params = <String, String>{
+      'action': 'posts',
+      'page': '1',
+      'per_page': '40',
+    };
+    if (type == 'vod') params['type'] = 'movies';
+    if (type == 'series') params['type'] = 'series';
+    if (categoryId != null && categoryId.isNotEmpty && categoryId != 'all') {
+      params['category'] = categoryId;
+    }
+
+    try {
+      final data = await _get(params);
+      var list = _postsFrom(data);
+      if (type == 'vod') {
+        list = list.where((e) => e['is_series'] != true).toList();
+      } else if (type == 'series') {
+        list = _groupSeries(list);
+      }
+      if (list.isNotEmpty) _cache[key] = list;
+      return list;
+    } catch (_) {
+      return <dynamic>[];
+    }
+  }
+
+  List<Map<String, dynamic>> _groupSeries(List<Map<String, dynamic>> items) {
+    final map = <String, Map<String, dynamic>>{};
+    for (final it in items) {
+      final slug = '${it['series_slug'] ?? ''}'.trim();
+      final k = slug.isNotEmpty ? slug : '${it['series_id'] ?? it['stream_id']}';
+      if (k.isEmpty) continue;
+      if (!map.containsKey(k)) {
+        map[k] = Map<String, dynamic>.from(it)
+          ..['is_series'] = true
+          ..['_type'] = 'series';
+      }
+    }
+    return map.values.toList();
+  }
+
+  Future<List<Map<String, dynamic>>> search(String query) async {
+    final q = query.trim();
+    if (q.length < 2) return [];
+    try {
+      final data = await _get({
+        'action': 'posts',
+        'search': q,
+        'page': '1',
+        'per_page': '60',
+      }, cache: false);
+      final posts = _postsFrom(data);
+      final seriesMap = <String, Map<String, dynamic>>{};
+      final movies = <Map<String, dynamic>>[];
+      for (final p in posts) {
+        final isSeries = p['is_series'] == true ||
+            '${p['series_slug']}'.isNotEmpty ||
+            '${p['title']}'.contains('مسلسل') ||
+            '${p['title']}'.contains('الحلقة');
+        if (isSeries) {
+          final slug = '${p['series_slug']}'.trim();
+          final key = slug.isNotEmpty ? slug : _seriesKeyFromTitle('${p['title']}');
+          if (!seriesMap.containsKey(key)) {
+            seriesMap[key] = Map<String, dynamic>.from(p)
+              ..['is_series'] = true
+              ..['_type'] = 'series'
+              ..['name'] = _cleanSeriesTitle('${p['title']}', key)
+              ..['series_id'] = slug.isNotEmpty ? slug : key
+              ..['series_slug'] = slug.isNotEmpty ? slug : key;
+          }
+        } else {
+          movies.add(Map<String, dynamic>.from(p)..['_type'] = 'vod');
+        }
+      }
+      return [...seriesMap.values, ...movies].take(80).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static String _seriesKeyFromTitle(String title) {
+    var t = title
+        .replaceAll(RegExp(r'الحلقة\s*\d+.*'), '')
+        .replaceAll(RegExp(r'الموسم\s*\S+'), '')
+        .trim();
+    return t.toLowerCase().replaceAll(RegExp(r'\s+'), '-');
+  }
+
+  static String _cleanSeriesTitle(String title, String key) {
+    final cleaned = title
+        .replaceAll(RegExp(r'الحلقة\s*\d+.*'), '')
+        .replaceAll(RegExp(r'الموسم\s*\S+\s*'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length >= 3) return cleaned;
+    return key.replaceAll('-', ' ');
+  }
+
+  Future<Map<String, dynamic>?> getVodInfo(String id) async {
+    try {
+      final data = await _get({'action': 'posts', 'id': id});
+      final posts = _postsFrom(data);
+      if (posts.isEmpty) return null;
+      final p = posts.first;
+      return {
+        'info': {
+          'name': p['name'],
+          'plot': p['plot'],
+          'movie_image': p['cover'],
+          'rating': p['rating'],
+          'releasedate': p['year'],
+        },
+        'movie_data': {
+          'stream_id': p['stream_id'],
+          'container_extension': 'm3u8',
+          'name': p['name'],
+        },
+        '_raw': p,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getVodStreams(String id) async {
+    final info = await getVodInfo(id);
+    final movieData = info?['movie_data'];
+    final streams = <Map<String, dynamic>>[];
+    if (movieData is Map && movieData['streams'] is List) {
+      for (final stream in movieData['streams'] as List) {
+        if (stream is Map) streams.add(Map<String, dynamic>.from(stream));
+      }
+    }
+    if (streams.isNotEmpty) return streams;
+
+    final data = movieData is Map ? movieData : const <String, dynamic>{};
+    return [
+      {
+        'stream_id': '${data['stream_id'] ?? id}',
+        'id': '${data['stream_id'] ?? id}',
+        'name': '${data['name'] ?? ''}',
+        'container_extension': '${data['container_extension'] ?? 'm3u8'}',
+      },
+    ];
+  }
+
+  Future<Map<String, dynamic>?> getSeriesInfo(String id) async {
+    try {
+      final seasonsData = await _get({'action': 'seasons', 'series_slug': id});
+      List seasonsRaw = const [];
+      if (seasonsData is List) {
+        seasonsRaw = seasonsData;
+      } else if (seasonsData is Map) {
+        seasonsRaw = (seasonsData['seasons'] as List?) ??
+            (seasonsData['data'] as List?) ??
+            const [];
+      }
+
+      final episodes = <String, List<Map<String, dynamic>>>{};
+      final seasonsMeta = <Map<String, dynamic>>[];
+
+      for (var i = 0; i < seasonsRaw.length; i++) {
+        final s = seasonsRaw[i];
+        if (s is! Map) continue;
+        final slug = '${s['slug'] ?? s['season_slug'] ?? ''}'.trim();
+        final sName = '${s['name'] ?? s['title'] ?? 'الموسم ${i + 1}'}';
+        seasonsMeta.add({'name': sName, 'slug': slug, 'id': slug});
+        if (slug.isEmpty) continue;
+        final epData = await _get({
+          'action': 'posts',
+          'season_slug': slug,
+          'page': '1',
+          'per_page': '80',
+        });
+        final posts = _postsFrom(epData);
+        final list = <Map<String, dynamic>>[];
+        for (var j = 0; j < posts.length; j++) {
+          final p = posts[j];
+          list.add({
+            'id': p['stream_id'],
+            'stream_id': p['stream_id'],
+            'realid': p['realid'],
+            'title': p['title'] ?? p['name'],
+            'container_extension': 'm3u8',
+            'episode_num': j + 1,
+            'info': {'movie_image': p['cover'], 'plot': p['plot']},
+          });
+        }
+        episodes['${i + 1}'] = list;
+      }
+
+      if (episodes.isEmpty) {
+        final searchData = await _get({
+          'action': 'posts',
+          'search': id.replaceAll('-', ' '),
+          'page': '1',
+          'per_page': '40',
+        }, cache: false);
+        final posts = _postsFrom(searchData);
+        if (posts.isNotEmpty) {
+          final list = <Map<String, dynamic>>[];
+          for (var j = 0; j < posts.length; j++) {
+            final p = posts[j];
+            list.add({
+              'id': p['stream_id'],
+              'stream_id': p['stream_id'],
+              'realid': p['realid'],
+              'title': p['title'] ?? p['name'],
+              'container_extension': 'm3u8',
+              'episode_num': j + 1,
+            });
+          }
+          episodes['1'] = list;
+          seasonsMeta.add({'name': 'الموسم 1', 'slug': id, 'id': id});
+        }
+      }
+
+      return {
+        'info': {
+          'name': id.replaceAll('-', ' '),
+          'plot': '',
+          'cover': '',
+        },
+        'episodes': episodes,
+        'seasons': seasonsMeta,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, String>>> getShortEPG(String id, {int limit = 10}) async =>
+      [];
+
+  Future<List<Map<String, String>>> getEPG(String id, {int limit = 240}) async =>
+      [];
+
+  Future<List<Map<String, dynamic>>> getFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    final out = <Map<String, dynamic>>[];
+    for (final raw in prefs.getStringList('favorites') ?? const <String>[]) {
+      try {
+        final value = jsonDecode(raw);
+        if (value is Map) out.add(Map<String, dynamic>.from(value));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<bool> isFavorite(String type, String id) async {
+    final favorites = await getFavorites();
+    return favorites.any(
+      (item) => item['_type'] == type && idOf(item, type) == id,
+    );
+  }
+
+  Future<bool> toggleFavorite(String type, dynamic item) async {
+    final prefs = await SharedPreferences.getInstance();
+    final favorites = await getFavorites();
+    final id = idOf(item, type);
+    final index = favorites.indexWhere(
+      (favorite) => favorite['_type'] == type && idOf(favorite, type) == id,
+    );
+    if (index >= 0) {
+      favorites.removeAt(index);
+    } else if (item is Map) {
+      favorites.add({...Map<String, dynamic>.from(item), '_type': type});
+    }
+    await prefs.setStringList(
+      'favorites',
+      favorites.map((favorite) => jsonEncode(favorite)).toList(),
+    );
+    return index < 0;
+  }
+
+  Future<({String url, String userAgent})?> resolveStream(String realid) async {
+    try {
+      final data = await _get({'action': 'stream', 'realid': realid}, cache: false);
+      if (data is! Map) return null;
+      final url = '${data['url'] ?? ''}'.trim();
+      if (url.isEmpty) return null;
+      final ua = '${data['user_agent'] ?? _headers['User-Agent']}'.trim();
+      lastStreamUserAgent = ua;
+      return (url: url, userAgent: ua);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String buildMovieUrl(String id, String ext) => 'wecima://stream/$id';
+  String buildSeriesUrl(String id, String ext) => 'wecima://stream/$id';
+  String buildLiveUrl(String id) => '';
+  String buildLiveUrlTs(String id) => '';
+
+  String buildTimeshiftUrl(String id, {int? duration, int? start}) {
+    throw UnsupportedError('Timeshift is not supported by the active provider.');
+  }
+
+  static String idOf(dynamic item, String type) {
+    if (item is! Map) return '';
+    if (type == 'series') {
+      return '${item['series_id'] ?? item['series_slug'] ?? item['stream_id'] ?? ''}';
+    }
+    return '${item['stream_id'] ?? item['realid'] ?? item['id'] ?? ''}';
+  }
+
+  static String nameOf(dynamic item) {
+    if (item is! Map) return '';
+    return '${item['name'] ?? item['title'] ?? ''}';
+  }
+
+  static String coverOf(dynamic item) {
+    if (item is! Map) return '';
+    return '${item['cover'] ?? item['stream_icon'] ?? item['thumbnail'] ?? ''}';
+  }
+
+  Future<List<dynamic>> getTop() async {
+    try {
+      final data = await _get({'action': 'top', 'per_page': '20'});
+      final posts = _postsFrom(data);
+      if (posts.isNotEmpty) return posts;
+    } catch (_) {}
+    try {
+      final data = await _get(
+          {'action': 'posts', 'page': '1', 'per_page': '20', 'type': 'all'});
+      return _postsFrom(data);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  void clearMemory() {
+    _cache.clear();
+  }
+
+  /// فهرس خلفي لتسريع البحث (مثل نوفا) — صفحات إضافية بصمت
+  Future<void> warmCatalog({int pages = 3}) async {
+    for (var p = 1; p <= pages; p++) {
+      try {
+        await _get({
+          'action': 'posts',
+          'page': '$p',
+          'per_page': '40',
+          'type': 'all',
+        });
+      } catch (_) {}
+    }
+  }
+}
+
+
+final api = XtreamAPI.instance;
