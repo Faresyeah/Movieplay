@@ -93,7 +93,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'MOVIEFLIX',
+          'MovieFlix',
           style: TextStyle(
             color: Color(0xFFE50914),
             fontWeight: FontWeight.w900,
