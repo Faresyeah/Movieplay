@@ -134,101 +134,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _about() {
-    showDialog<void>(
+    showAboutDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('MovieFlix'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-
-          const SizedBox(height: 8),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text('غرفة المشاهدة (Cloudflare)', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.cloud, color: Color(0xFFE50914)),
-            title: const Text('رابط Worker للغرف'),
-            subtitle: Text(RoomService.I.baseUrl.isEmpty ? 'غير مضبوط' : RoomService.I.baseUrl, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () async {
-              await RoomService.I.init();
-              final c = TextEditingController(text: RoomService.I.baseUrl);
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  backgroundColor: const Color(0xFF151515),
-                  title: const Text('Cloudflare Worker', style: TextStyle(color: Colors.white)),
-                  content: TextField(
-                    controller: c,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      hintText: 'https://xxx.workers.dev',
-                      hintStyle: TextStyle(color: Colors.white38),
-                    ),
-                  ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-                    TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
-                  ],
-                ),
-              );
-              if (ok == true) {
-                await RoomService.I.setRelayUrl(c.text.trim());
-                if (mounted) setState(() {});
-              }
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.privacy_tip_outlined, color: Colors.white70),
-            title: const Text('سياسة الخصوصية'),
-            onTap: () => showDialog(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                backgroundColor: const Color(0xFF151515),
-                title: const Text('الخصوصية', style: TextStyle(color: Colors.white)),
-                content: const SingleChildScrollView(
-                  child: Text(
-                    'AlphaFlix يخزّن اسمك المحلي وسجل المشاهدة والمفضلة على جهازك. '
-                    'عند تفعيل الغرف، يُرسل فقط ما يلزم للمزامنة عبر خادمك على Cloudflare. '
-                    'مصدر العرض طرف ثالث (WeCima). لا نبيع بياناتك.',
-                    style: TextStyle(color: Colors.white70, height: 1.4),
-                  ),
-                ),
-                actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
-              ),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.info_outline, color: Colors.white70),
-            title: const Text('عن التطبيق'),
-            subtitle: const Text('AlphaFlix · تجربة سينمائية خفيفة'),
-            onTap: () => showAboutDialog(
-              context: context,
-              applicationName: 'AlphaFlix',
-              applicationVersion: '1.2.0',
-              applicationLegalese: 'واجهة مشاهدة شخصية. المحتوى من مصادر خارجية.',
-            ),
-          ),
-
-            Text('${S.t('version')} 1.1.0'),
-            const SizedBox(height: 10),
-            Text(S.t('about_text')),
-            const SizedBox(height: 10),
-            Text(
-              S.t('tmdb_credit'),
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
+      applicationName: 'MovieFlix',
+      applicationVersion: '1.2.0',
+      applicationLegalese: S.t('local_only_hint'),
+      children: [
+        const SizedBox(height: 12),
+        Text(S.t('about_text')),
+        const SizedBox(height: 8),
+        Text(S.t('premium_ready'), style: const TextStyle(color: Colors.white54, fontSize: 12)),
+      ],
     );
   }
 
@@ -335,16 +251,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
               await _loadProfile();
             },
-          ),
-          ListTile(
-            leading: const Icon(Icons.dns),
-            title: Text(S.t('server')),
-            subtitle: Text(api.server, textDirection: TextDirection.ltr),
-          ),
-          ListTile(
-            leading: const Icon(Icons.person),
-            title: Text(S.t('account')),
-            subtitle: Text(api.username, textDirection: TextDirection.ltr),
           ),
 
           const Divider(),
