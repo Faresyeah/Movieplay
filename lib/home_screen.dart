@@ -948,12 +948,14 @@ class _CategoryTabState extends State<CategoryTab> {
       setState(() {
         _items = l;
         _loading = false;
+        _error = false;
       });
     } catch (_) {
       if (mounted) {
         setState(() {
           _loading = false;
           _error = true;
+          _items = [];
         });
       }
     }
