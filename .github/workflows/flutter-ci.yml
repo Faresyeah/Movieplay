@@ -31,6 +31,9 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      - name: Generate launcher icons from the supplied app icon
+        run: dart run flutter_launcher_icons
+
       - name: Format Dart sources
         run: dart format lib
 
