@@ -23,6 +23,11 @@ jobs:
       - name: Generate Android platform project
         run: flutter create . --platforms=android --project-name movieflix
 
+      - name: Configure Android release requirements
+        run: |
+          python3 tool/patch_android_gradle.py
+          python3 tool/setup_android_pip.py
+
       - name: Resolve dependencies
         run: flutter pub get
 
