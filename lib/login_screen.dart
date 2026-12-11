@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'api.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
 import 'strings.dart';
@@ -65,24 +65,30 @@ class _LoginScreenState extends State<LoginScreen>
       _loading = true;
       _error = null;
     });
-    final err = await XtreamAPI.instance.login('https://wecima.bar', name, '');
-    if (!mounted) return;
-    if (err == null) {
-      Navigator.pushReplacement(
-        context,
-        PageRouteBuilder(
-          pageBuilder: (_, __, ___) => const HomeScreen(),
-          transitionsBuilder: (_, a, __, c) =>
-              FadeTransition(opacity: a, child: c),
-          transitionDuration: const Duration(milliseconds: 450),
-        ),
-      );
-    } else {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('display_name', name);
+      await prefs.setString('username', name);
+      await prefs.setString('server', 'https://wecima.bar');
+      await prefs.setString('password', '');
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = err;
+        _error = 'تعذر حفظ الاسم على الجهاز. حاول مجدداً.';
       });
+      return;
     }
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => const HomeScreen(),
+        transitionsBuilder: (_, a, __, c) =>
+            FadeTransition(opacity: a, child: c),
+        transitionDuration: const Duration(milliseconds: 450),
+      ),
+    );
   }
 
   @override
@@ -106,7 +112,7 @@ class _LoginScreenState extends State<LoginScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'MOVIEFLIX',
+                    'MovieFlix',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 36,
