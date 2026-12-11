@@ -253,8 +253,8 @@ class _SplashScreenState extends State<SplashScreen>
                 letterSpacing: 1.5,
               ),
               children: [
-                TextSpan(text: 'MOVIE', style: TextStyle(color: Colors.white)),
-                TextSpan(text: 'FLIX', style: TextStyle(color: Color(0xFFE50914))),
+                TextSpan(text: 'Movie', style: TextStyle(color: Colors.white)),
+                TextSpan(text: 'Flix', style: TextStyle(color: Color(0xFFE50914))),
               ],
             ),
           ),
