@@ -18,6 +18,7 @@ class XtreamAPI {
   String password = '';
 
   final ValueNotifier<bool> offline = ValueNotifier<bool>(false);
+  String? lastError;
   final Map<String, List<dynamic>> _cache = {};
 
   static const String _api = 'https://wecima.bar/api.php';
@@ -91,6 +92,7 @@ class XtreamAPI {
       offline.value = false;
       return data;
     } catch (e) {
+      lastError = e.toString();
       if (cache) {
         final body = await DiskCache.get(ck);
         if (body != null) {
@@ -223,33 +225,74 @@ class XtreamAPI {
     if (_cache.containsKey(key)) return _cache[key]!;
     if (type == 'live') return <dynamic>[];
 
-    final params = <String, String>{
-      'action': 'posts',
-      'page': '1',
-      'per_page': '40',
-    };
-    if (type == 'vod') params['type'] = 'movies';
-    if (type == 'series') params['type'] = 'series';
-    if (categoryId != null && categoryId.isNotEmpty && categoryId != 'all') {
-      params['category'] = categoryId;
+    Future<List<Map<String, dynamic>>> once(Map<String, String> params) async {
+      final data = await _get(params);
+      return _postsFrom(data);
     }
 
+    Object? last;
     try {
-      final data = await _get(params);
-      var list = _postsFrom(data);
+      final params = <String, String>{
+        'action': 'posts',
+        'page': '1',
+        'per_page': '48',
+      };
+      if (type == 'vod') params['type'] = 'movies';
+      if (type == 'series') params['type'] = 'series';
+      if (categoryId != null && categoryId.isNotEmpty && categoryId != 'all') {
+        params['category'] = categoryId;
+      }
+
+      var list = await once(params);
+
+      // احتياط: بعض الشبكات/الردود ترجع posts فاضية مع type — نعيد بدون type
+      if (list.isEmpty) {
+        final fallback = <String, String>{
+          'action': 'posts',
+          'page': '1',
+          'per_page': '48',
+        };
+        if (categoryId != null && categoryId.isNotEmpty && categoryId != 'all') {
+          fallback['category'] = categoryId;
+        }
+        list = await once(fallback);
+        if (type == 'vod') {
+          list = list
+              .where((e) =>
+                  e['is_series'] != true &&
+                  !'${e['title']}'.contains('مسلسل') &&
+                  !'${e['title']}'.contains('الحلقة'))
+              .toList();
+        } else if (type == 'series') {
+          list = list
+              .where((e) =>
+                  e['is_series'] == true ||
+                  '${e['series_slug']}'.isNotEmpty ||
+                  '${e['title']}'.contains('مسلسل') ||
+                  '${e['title']}'.contains('الحلقة'))
+              .toList();
+        }
+      }
+
       if (type == 'vod') {
         list = list.where((e) => e['is_series'] != true).toList();
       } else if (type == 'series') {
-        list = _groupSeries(list);
+        final grouped = _groupSeries(list);
+        list = grouped.isNotEmpty ? grouped : list;
       }
+
       if (list.isNotEmpty) _cache[key] = list;
+      lastError = null;
       return list;
-    } catch (_) {
-      return <dynamic>[];
+    } catch (e) {
+      last = e;
+      lastError = e.toString();
+      // لا نبلع الخطأ بصمت: نرميه باش الواجهة تعرض إعادة المحاولة
+      throw Exception('catalog_load_failed: $e');
     }
   }
 
-  List<Map<String, dynamic>> _groupSeries(List<Map<String, dynamic>> items) {
+  List<Map<String, dynamic>> _groupSeries  List<Map<String, dynamic>> _groupSeries(List<Map<String, dynamic>> items) {
     final map = <String, Map<String, dynamic>>{};
     for (final it in items) {
       final slug = '${it['series_slug'] ?? ''}'.trim();
