@@ -260,22 +260,20 @@ class _HomeTabState extends State<HomeTab> {
         }
       }
 
-      var catalogs = await Future.wait<List<dynamic>>([
-        loadType('vod'),
-        loadType('series'),
-      ]);
-      var m = catalogs[0];
-      var s = catalogs[1];
+      // 🔸 عمداً مش Future.wait على التوازي: سيرفرات الحماية (WAF/anti-bot)
+      // غالبًا تشك بطلبين متطابقين (نفس الهيدرز/التوقيع) يوصلو بنفس اللحظة
+      // بالضبط وتعتبرهم بوت وتحجبهم، بينما نفس الطلبات بالتسلسل تمر عادي
+      // (وهذا بالضبط الفرق بين نجاح سكربت البايثون المتسلسل وفشل التطبيق).
+      var m = await loadType('vod');
+      await Future.delayed(const Duration(milliseconds: 250));
+      var s = await loadType('series');
 
       // إن الاثنين فاضي: امسح الكاش الفاسد وأعد مرة واحدة (سبب شائع لـ تعذر التحميل)
       if (m.isEmpty && s.isEmpty) {
         await api.clearCatalogCache();
-        catalogs = await Future.wait<List<dynamic>>([
-          loadType('vod'),
-          loadType('series'),
-        ]);
-        m = catalogs[0];
-        s = catalogs[1];
+        m = await loadType('vod');
+        await Future.delayed(const Duration(milliseconds: 250));
+        s = await loadType('series');
       }
 
       if (!mounted || requestId != _loadGeneration) return;
@@ -544,6 +542,7 @@ class _HomeTabState extends State<HomeTab> {
     if (_error || (_movies.isEmpty && _series.isEmpty)) {
       return MessageView(
         text: S.t('load_fail'),
+        detail: api.lastError,
         onRetry: () async {
           setState(() {
             _loading = true;
@@ -1087,7 +1086,11 @@ class _CategoryTabState extends State<CategoryTab> {
           child: _loading
               ? const Center(child: ShimmerLoading(itemCount: 3))
               : _error
-                  ? MessageView(text: S.t('load_fail'), onRetry: () => _select(_cat))
+                  ? MessageView(
+                      text: S.t('load_fail'),
+                      detail: api.lastError,
+                      onRetry: () => _select(_cat),
+                    )
                   : PosterGrid(items: _items, type: widget.type),
         ),
       ],
