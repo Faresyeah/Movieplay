@@ -19,6 +19,29 @@ class XtreamAPI {
 
   final ValueNotifier<bool> offline = ValueNotifier<bool>(false);
   String? lastError;
+
+  /// تلميح عملي قصير حسب نوع الخطأ (بدون ما نخسر النص الخام للتشخيص).
+  String? get friendlyError {
+    final e = lastError;
+    if (e == null || e.isEmpty) return null;
+    final low = e.toLowerCase();
+    if (low.contains('failed host lookup') ||
+        low.contains('no address associated with hostname') ||
+        low.contains('socketexception')) {
+      return 'تعذّر الوصول لاسم الخادم (DNS). غالبًا الشبكة الحالية (واي فاي/بيانات) أو مزوّد الإنترنت تحظر هذا النطاق.\n'
+          'جرّب: تبديل واي فاي ↔ بيانات، تغيير DNS إلى 1.1.1.1 أو 8.8.8.8، أو استخدام VPN.';
+    }
+    if (low.contains('timeoutexception') || low.contains('timed out')) {
+      return 'انتهت مهلة الاتصال بالخادم. تأكد من سرعة/استقرار الإنترنت وحاول مجددًا.';
+    }
+    if (low.contains('http 403') || low.contains('http 503') || low.contains('http 429')) {
+      return 'الخادم رفض الطلب مؤقتًا (حماية ضد الزيارات الكثيفة). انتظر قليلًا وأعد المحاولة.';
+    }
+    if (low.contains('handshake') || low.contains('certificate')) {
+      return 'فشل الاتصال الآمن (TLS) بالخادم. جرّب شبكة أخرى أو VPN.';
+    }
+    return null;
+  }
   final Map<String, List<dynamic>> _cache = {};
 
   static const String _api = 'https://wecima.bar/api.php';
