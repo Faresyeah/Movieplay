@@ -215,12 +215,12 @@ class _HomeTabState extends State<HomeTab> {
   bool _hideWatched = false;
   bool _needKey = false;
   bool _loading = true, _error = false;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
     Store.historyVersion.addListener(_loadHistory);
-    XtreamAPI.instance.warmCatalog();
     InAppNotify.onAppOpen();
     _loadHistory();
     _load();
@@ -245,21 +245,38 @@ class _HomeTabState extends State<HomeTab> {
   }
 
   Future<void> _load() async {
+    final requestId = ++_loadGeneration;
     try {
-      final m = await api.getStreams('vod');
-      final s = await api.getStreams('series');
-      if (!mounted) return;
+      // Load both catalogs together. A failed/slow movies endpoint must not
+      // block series (or leave the page waiting for two full HTTP timeouts).
+      Future<List<dynamic>> loadType(String type) async {
+        try {
+          return await api
+              .getStreams(type)
+              .timeout(const Duration(seconds: 18));
+        } catch (_) {
+          return <dynamic>[];
+        }
+      }
+
+      final catalogs = await Future.wait<List<dynamic>>([
+        loadType('vod'),
+        loadType('series'),
+      ]);
+      final m = catalogs[0];
+      final s = catalogs[1];
+      if (!mounted || requestId != _loadGeneration) return;
       setState(() {
         _movies = m;
         _series = s;
         _latestM = _latest(m, 'added');
         _latestS = _latest(s, 'last_modified');
         _loading = false;
-        _error = false;
+        _error = m.isEmpty && s.isEmpty;
       });
       _loadExtras();
     } catch (_) {
-      if (mounted) {
+      if (mounted && requestId == _loadGeneration) {
         setState(() {
           _loading = false;
           _error = true;
@@ -927,6 +944,7 @@ class _CategoryTabState extends State<CategoryTab> {
   String? _cat;
   String _sort = 'popular';
   bool _loading = true, _error = false;
+  int _itemsRequestId = 0;
 
   @override
   void initState() {
@@ -941,9 +959,12 @@ class _CategoryTabState extends State<CategoryTab> {
   }
 
   Future<void> _loadItems() async {
+    final requestId = ++_itemsRequestId;
     try {
-      final l = await api.getStreams(widget.type, categoryId: _cat);
-      if (!mounted) return;
+      final l = await api
+          .getStreams(widget.type, categoryId: _cat)
+          .timeout(const Duration(seconds: 18));
+      if (!mounted || requestId != _itemsRequestId) return;
       _sortItems(l);
       setState(() {
         _items = l;
@@ -951,7 +972,7 @@ class _CategoryTabState extends State<CategoryTab> {
         _error = false;
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && requestId == _itemsRequestId) {
         setState(() {
           _loading = false;
           _error = true;
