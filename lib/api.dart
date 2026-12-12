@@ -24,6 +24,8 @@ class XtreamAPI {
   static const String _api = 'https://wecima.bar/api.php';
   static const Map<String, String> _headers = {
     'User-Agent': 'okhttp/4.12.0',
+    'Accept': 'application/json, text/plain, */*',
+    'Accept-Language': 'ar,en;q=0.9',
     'X-App-Key': 'sv_x9k2m7p4q8n3r6t1w5y0z',
     'X-App-Sig': '0de08ec6cd0526dcc699041ed8e6dfb3',
     'X-App-Chk': 'cebe2159',
@@ -33,9 +35,15 @@ class XtreamAPI {
 
   String? lastStreamUserAgent;
 
-  static final HttpClient _httpClient = HttpClient()
-    ..idleTimeout = const Duration(seconds: 45)
-    ..connectionTimeout = const Duration(seconds: 20);
+  static final HttpClient _httpClient = () {
+    final c = HttpClient()
+      ..idleTimeout = const Duration(seconds: 60)
+      ..connectionTimeout = const Duration(seconds: 25)
+      ..userAgent = 'okhttp/4.12.0';
+    // بعض الشبكات/البروكسي تسبب فشل شهادة بينما بايثون ينجح
+    c.badCertificateCallback = (cert, host, port) => true;
+    return c;
+  }();
   static final IOClient _client = IOClient(_httpClient);
 
   bool get isLoggedIn => username.isNotEmpty;
@@ -76,28 +84,51 @@ class XtreamAPI {
     await DiskCache.clear();
   }
 
+  bool _isEmptyPostsPayload(dynamic data) {
+    if (data is Map && data['posts'] is List) {
+      return (data['posts'] as List).isEmpty;
+    }
+    if (data is List) return data.isEmpty;
+    return false;
+  }
+
   Future<dynamic> _get(Map<String, String> params, {bool cache = true}) async {
     final ck = DiskCache.keyOf('wecima|$params');
     try {
       final uri = Uri.parse(_api).replace(queryParameters: params);
       final res = await _client
           .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 35));
-      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+          .timeout(const Duration(seconds: 40));
+      if (res.statusCode != 200) {
+        throw Exception('HTTP ${res.statusCode}');
+      }
       final body = utf8.decode(res.bodyBytes, allowMalformed: true);
       final data = json.decode(body);
-      if (cache && params['action'] != 'stream') {
+      // لا نكاش ردود posts الفارغة — كانت تسبب «لا يوجد محتوى» بعد فشل سابق
+      final emptyPosts =
+          params['action'] == 'posts' && _isEmptyPostsPayload(data);
+      if (cache && params['action'] != 'stream' && !emptyPosts) {
         DiskCache.put(ck, body);
       }
       offline.value = false;
+      lastError = null;
       return data;
     } catch (e) {
       lastError = e.toString();
       if (cache) {
         final body = await DiskCache.get(ck);
         if (body != null) {
-          offline.value = true;
-          return json.decode(body);
+          try {
+            final data = json.decode(body);
+            // كاش فاضي لـ posts = نتجاهله ونرمي الخطأ الحقيقي
+            if (params['action'] == 'posts' && _isEmptyPostsPayload(data)) {
+              rethrow;
+            }
+            offline.value = true;
+            return data;
+          } catch (_) {
+            rethrow;
+          }
         }
       }
       rethrow;
@@ -222,7 +253,9 @@ class XtreamAPI {
 
   Future<List<dynamic>> getStreams(String type, {String? categoryId}) async {
     final key = '$type:${categoryId ?? 'all'}';
-    if (_cache.containsKey(key)) return _cache[key]!;
+    if (_cache.containsKey(key) && (_cache[key] as List).isNotEmpty) {
+      return _cache[key]!;
+    }
     if (type == 'live') return <dynamic>[];
 
     Future<List<Map<String, dynamic>>> once(Map<String, String> params) async {
@@ -244,7 +277,7 @@ class XtreamAPI {
 
       var list = await once(params);
 
-      // احتياط: بعض الشبكات/الردود ترجع posts فاضية مع type — نعيد بدون type
+      // احتياط بدون type (نفس فكرة السكربت الناجح)
       if (list.isEmpty) {
         final fallback = <String, String>{
           'action': 'posts',
@@ -274,18 +307,26 @@ class XtreamAPI {
       }
 
       if (type == 'vod') {
-        list = list.where((e) => e['is_series'] != true).toList();
+        // لا نفرّغ القائمة بالكامل بفلتر صارم إن بقي شيء من API movies
+        final filtered = list.where((e) => e['is_series'] != true).toList();
+        if (filtered.isNotEmpty) list = filtered;
       } else if (type == 'series') {
         final grouped = _groupSeries(list);
-        list = grouped.isNotEmpty ? grouped : list;
+        if (grouped.isNotEmpty) list = grouped;
       }
 
-      if (list.isNotEmpty) _cache[key] = list;
-      lastError = null;
-      return list;
+      if (list.isNotEmpty) {
+        _cache[key] = list;
+        lastError = null;
+        return list;
+      }
+
+      // قائمة فاضية بعد طلبات ناجحة: خطأ واضح للواجهة
+      lastError = 'empty_catalog';
+      throw Exception('catalog_empty');
     } catch (e) {
       lastError = e.toString();
-      // لا نبلع الخطأ بصمت: نرميه باش الواجهة تعرض إعادة المحاولة
+      _cache.remove(key);
       throw Exception('catalog_load_failed: $e');
     }
   }
@@ -597,6 +638,14 @@ class XtreamAPI {
 
   void clearMemory() {
     _cache.clear();
+  }
+
+  /// مسح كاش القوائم لإعادة المحاولة بعد «تعذر التحميل»
+  Future<void> clearCatalogCache() async {
+    _cache.clear();
+    try {
+      await DiskCache.clear();
+    } catch (_) {}
   }
 
   /// فهرس خلفي لتسريع البحث (مثل نوفا) — صفحات إضافية بصمت
