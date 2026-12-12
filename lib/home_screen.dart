@@ -542,7 +542,8 @@ class _HomeTabState extends State<HomeTab> {
     if (_error || (_movies.isEmpty && _series.isEmpty)) {
       return MessageView(
         text: S.t('load_fail'),
-        detail: api.lastError,
+        detail: api.friendlyError,
+        rawError: api.lastError,
         onRetry: () async {
           setState(() {
             _loading = true;
@@ -1088,7 +1089,8 @@ class _CategoryTabState extends State<CategoryTab> {
               : _error
                   ? MessageView(
                       text: S.t('load_fail'),
-                      detail: api.lastError,
+                      detail: api.friendlyError,
+                      rawError: api.lastError,
                       onRetry: () => _select(_cat),
                     )
                   : PosterGrid(items: _items, type: widget.type),
