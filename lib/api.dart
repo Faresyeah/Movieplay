@@ -20,6 +20,24 @@ class XtreamAPI {
   final ValueNotifier<bool> offline = ValueNotifier<bool>(false);
   String? lastError;
 
+  /// صحيح لو نوع الخطأ على الأغلب مؤقت (DNS متقطع، مهلة، حظر مؤقت 429/503)
+  /// وممكن يزول وحده خلال ثواني — يستاهل إعادة محاولة صامتة قبل ما نعرض
+  /// شاشة الخطأ للمستخدم. مواقع مثل هاي (نطاقات مرايا مكافحة قرصنة) كثيرًا
+  /// ما يكون عندها DNS غير مستقر/متنقل.
+  static bool isTransientNetworkError(String? e) {
+    if (e == null || e.isEmpty) return false;
+    final low = e.toLowerCase();
+    return low.contains('failed host lookup') ||
+        low.contains('no address associated with hostname') ||
+        low.contains('socketexception') ||
+        low.contains('timeoutexception') ||
+        low.contains('timed out') ||
+        low.contains('connection reset') ||
+        low.contains('connection closed') ||
+        low.contains('http 429') ||
+        low.contains('http 503');
+  }
+
   /// تلميح عملي قصير حسب نوع الخطأ (بدون ما نخسر النص الخام للتشخيص).
   String? get friendlyError {
     final e = lastError;
