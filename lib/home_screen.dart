@@ -553,6 +553,20 @@ class _HomeTabState extends State<HomeTab> {
           if (mounted) _load();
         },
       );
+    }
+
+    final heroEntries = _heroEntries();
+    final top10 = _top10Items();
+    final because = _becauseYouWatched();
+    final cont = Store.continueList(_history);
+    final watched = Store.watchedList(_history);
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        children: [
+          if (heroEntries.isNotEmpty) HeroCarousel(entries: heroEntries),
+
           if (cont.isNotEmpty)
             _row(
               S.t('continue_watching'),
