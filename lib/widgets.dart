@@ -763,7 +763,8 @@ class PosterGrid extends StatelessWidget {
 class MessageView extends StatelessWidget {
   final String text;
   final VoidCallback? onRetry;
-  const MessageView({super.key, required this.text, this.onRetry});
+  final String? detail;
+  const MessageView({super.key, required this.text, this.onRetry, this.detail});
 
   @override
   Widget build(BuildContext context) {
@@ -772,6 +773,17 @@ class MessageView extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(text),
+          if (detail != null && detail!.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                detail!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: Colors.white38),
+              ),
+            ),
+          ],
           if (onRetry != null) ...[
             const SizedBox(height: 12),
             OutlinedButton(onPressed: onRetry, child: Text(S.t('retry'))),
