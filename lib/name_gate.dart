@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api.dart';
 import 'home_screen.dart';
 import 'strings.dart';
 
@@ -46,13 +47,19 @@ class _NameGateState extends State<NameGate> {
       });
     }
 
-    // تسجيل دخول محلي: لا نربط فتح التطبيق بتوفر خادم المحتوى.
+    // اسم محلي + تهيئة عميل WeCima (بدون إيقاف الدخول إن الشبكة فشلت)
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString('display_name', name);
       await p.setString('username', name);
       await p.setString('server', 'https://wecima.bar');
       await p.setString('password', '');
+      await XtreamAPI.instance.restore();
+      XtreamAPI.instance.username = name;
+      // محاولة خفيفة؛ الفشل لا يمنع الدخول — الرئيسية تعيد المحاولة
+      try {
+        await XtreamAPI.instance.login('https://wecima.bar', name, '');
+      } catch (_) {}
     } catch (_) {
       if (!mounted) return;
       setState(() {
