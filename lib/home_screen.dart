@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -247,24 +248,36 @@ class _HomeTabState extends State<HomeTab> {
   Future<void> _load() async {
     final requestId = ++_loadGeneration;
     try {
-      // Load both catalogs together. A failed/slow movies endpoint must not
-      // block series (or leave the page waiting for two full HTTP timeouts).
+      // مهلة أطول من السكربت (25s+) لأن getStreams يعمل طلبين (أساسي+احتياط)
       Future<List<dynamic>> loadType(String type) async {
         try {
           return await api
               .getStreams(type)
-              .timeout(const Duration(seconds: 18));
-        } catch (_) {
+              .timeout(const Duration(seconds: 45));
+        } catch (e) {
+          debugPrint('loadType($type) FAIL >>> $e | ${api.lastError}');
           return <dynamic>[];
         }
       }
 
-      final catalogs = await Future.wait<List<dynamic>>([
+      var catalogs = await Future.wait<List<dynamic>>([
         loadType('vod'),
         loadType('series'),
       ]);
-      final m = catalogs[0];
-      final s = catalogs[1];
+      var m = catalogs[0];
+      var s = catalogs[1];
+
+      // إن الاثنين فاضي: امسح الكاش الفاسد وأعد مرة واحدة (سبب شائع لـ تعذر التحميل)
+      if (m.isEmpty && s.isEmpty) {
+        await api.clearCatalogCache();
+        catalogs = await Future.wait<List<dynamic>>([
+          loadType('vod'),
+          loadType('series'),
+        ]);
+        m = catalogs[0];
+        s = catalogs[1];
+      }
+
       if (!mounted || requestId != _loadGeneration) return;
       setState(() {
         _movies = m;
@@ -274,8 +287,11 @@ class _HomeTabState extends State<HomeTab> {
         _loading = false;
         _error = m.isEmpty && s.isEmpty;
       });
-      _loadExtras();
-    } catch (_) {
+      if (m.isNotEmpty || s.isNotEmpty) {
+        _loadExtras();
+      }
+    } catch (e) {
+      debugPrint('HOME _load FAIL >>> $e');
       if (mounted && requestId == _loadGeneration) {
         setState(() {
           _loading = false;
@@ -528,31 +544,15 @@ class _HomeTabState extends State<HomeTab> {
     if (_error || (_movies.isEmpty && _series.isEmpty)) {
       return MessageView(
         text: S.t('load_fail'),
-        onRetry: () {
+        onRetry: () async {
           setState(() {
             _loading = true;
             _error = false;
           });
-          _load();
+          await api.clearCatalogCache();
+          if (mounted) _load();
         },
       );
-    }
-
-    final cont = Store.continueList(_history);
-    final watched = Store.watchedList(_history);
-    final hero = _heroEntries();
-    final top10 = _top10Items();
-    final because = _becauseYouWatched();
-
-    return RefreshIndicator(
-      onRefresh: () async {
-        api.clearMemory();
-        await _load();
-      },
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          if (hero.isNotEmpty) HeroCarousel(entries: hero),
           if (cont.isNotEmpty)
             _row(
               S.t('continue_watching'),
