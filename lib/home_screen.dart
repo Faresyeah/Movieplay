@@ -250,13 +250,24 @@ class _HomeTabState extends State<HomeTab> {
     try {
       // مهلة أطول من السكربت (25s+) لأن getStreams يعمل طلبين (أساسي+احتياط)
       Future<List<dynamic>> loadType(String type) async {
-        try {
-          return await api
-              .getStreams(type)
-              .timeout(const Duration(seconds: 45));
-        } catch (e) {
-          debugPrint('loadType($type) FAIL >>> $e | ${api.lastError}');
-          return <dynamic>[];
+        const backoffs = [Duration(seconds: 2), Duration(seconds: 4)];
+        for (var attempt = 0; ; attempt++) {
+          try {
+            return await api
+                .getStreams(type)
+                .timeout(const Duration(seconds: 45));
+          } catch (e) {
+            debugPrint('loadType($type) FAIL >>> $e | ${api.lastError}');
+            // 🔸 إعادة محاولة صامتة بس للأخطاء اللي الغالب تكون مؤقتة
+            // (DNS متقطع، مهلة، حظر 429/503) — نطاقات المرايا هاي عادة
+            // DNS تبعها يرجع يشتغل خلال ثواني لحاله.
+            if (attempt < backoffs.length &&
+                XtreamAPI.isTransientNetworkError(api.lastError)) {
+              await Future.delayed(backoffs[attempt]);
+              continue;
+            }
+            return <dynamic>[];
+          }
         }
       }
 
@@ -974,24 +985,34 @@ class _CategoryTabState extends State<CategoryTab> {
 
   Future<void> _loadItems() async {
     final requestId = ++_itemsRequestId;
-    try {
-      final l = await api
-          .getStreams(widget.type, categoryId: _cat)
-          .timeout(const Duration(seconds: 18));
-      if (!mounted || requestId != _itemsRequestId) return;
-      _sortItems(l);
-      setState(() {
-        _items = l;
-        _loading = false;
-        _error = false;
-      });
-    } catch (_) {
-      if (mounted && requestId == _itemsRequestId) {
+    const backoffs = [Duration(seconds: 2), Duration(seconds: 4)];
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final l = await api
+            .getStreams(widget.type, categoryId: _cat)
+            .timeout(const Duration(seconds: 18));
+        if (!mounted || requestId != _itemsRequestId) return;
+        _sortItems(l);
         setState(() {
+          _items = l;
           _loading = false;
-          _error = true;
-          _items = [];
+          _error = false;
         });
+        return;
+      } catch (_) {
+        if (attempt < backoffs.length &&
+            XtreamAPI.isTransientNetworkError(api.lastError)) {
+          await Future.delayed(backoffs[attempt]);
+          continue;
+        }
+        if (mounted && requestId == _itemsRequestId) {
+          setState(() {
+            _loading = false;
+            _error = true;
+            _items = [];
+          });
+        }
+        return;
       }
     }
   }
