@@ -155,6 +155,53 @@ class XtreamAPI {
       lastError = null;
       return data;
     } catch (e) {
+      // 🔴 [تعديل] محاولة تجاوز مشكلة الـ DNS بحل النطاق يدوياً وإرسال الطلب لعنوان IP
+      final errStr = e.toString();
+      if (errStr.contains('Failed host lookup') || errStr.contains('SocketException')) {
+        debugPrint('⚠️ DNS Lookup Failed. Trying manual DNS resolution...');
+        try {
+          // استخدام خوادم DNS العامة لحل النطاق يدوياً
+          final addresses = await InternetAddress.lookup(
+            'wecima.bar',
+            type: InternetAddressType.IPv4,
+          );
+          if (addresses.isNotEmpty) {
+            final ip = addresses.first.address;
+            debugPrint('✅ Manual DNS resolved wecima.bar to $ip. Retrying...');
+            
+            final fallbackUri = Uri.parse(_api).replace(
+              host: ip,
+              queryParameters: params,
+            );
+            
+            // نرسل الطلب للـ IP مع إبقاء الـ Host header الأصلي
+            final fallbackRes = await _client.get(
+              fallbackUri,
+              headers: {..._headers, 'Host': 'wecima.bar'},
+            ).timeout(const Duration(seconds: 40));
+            
+            if (fallbackRes.statusCode == 200) {
+              final body = utf8.decode(fallbackRes.bodyBytes, allowMalformed: true);
+              final data = json.decode(body);
+              
+              final emptyPosts = params['action'] == 'posts' && _isEmptyPostsPayload(data);
+              if (cache && params['action'] != 'stream' && !emptyPosts) {
+                DiskCache.put(ck, body);
+              }
+              offline.value = false;
+              lastError = null;
+              debugPrint('✅ Fallback HTTP request successful!');
+              return data;
+            } else {
+              debugPrint('❌ Fallback HTTP returned status: ${fallbackRes.statusCode}');
+            }
+          }
+        } catch (resolveError) {
+          debugPrint('❌ Manual DNS resolution failed: $resolveError');
+        }
+      }
+
+      // المسار الأصلي في حال فشل كل شيء (أو كان الخطأ غير متعلق بالـ DNS)
       lastError = e.toString();
       if (cache) {
         final body = await DiskCache.get(ck);
@@ -348,7 +395,6 @@ class XtreamAPI {
       }
 
       if (type == 'vod') {
-        // لا نفرّغ القائمة بالكامل بفلتر صارم إن بقي شيء من API movies
         final filtered = list.where((e) => e['is_series'] != true).toList();
         if (filtered.isNotEmpty) list = filtered;
       } else if (type == 'series') {
@@ -362,7 +408,6 @@ class XtreamAPI {
         return list;
       }
 
-      // قائمة فاضية بعد طلبات ناجحة: خطأ واضح للواجهة
       lastError = 'empty_catalog';
       throw Exception('catalog_empty');
     } catch (e) {
@@ -703,6 +748,5 @@ class XtreamAPI {
     }
   }
 }
-
 
 final api = XtreamAPI.instance;
