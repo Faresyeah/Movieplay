@@ -763,8 +763,15 @@ class PosterGrid extends StatelessWidget {
 class MessageView extends StatelessWidget {
   final String text;
   final VoidCallback? onRetry;
-  final String? detail;
-  const MessageView({super.key, required this.text, this.onRetry, this.detail});
+  final String? detail; // تلميح واضح للمستخدم (اختياري)
+  final String? rawError; // النص الخام للخطأ، يبان أصغر وأخفت
+  const MessageView({
+    super.key,
+    required this.text,
+    this.onRetry,
+    this.detail,
+    this.rawError,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -774,11 +781,22 @@ class MessageView extends StatelessWidget {
         children: [
           Text(text),
           if (detail != null && detail!.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
               child: Text(
                 detail!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Colors.white70),
+              ),
+            ),
+          ],
+          if (rawError != null && rawError!.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                rawError!,
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 11, color: Colors.white38),
               ),
